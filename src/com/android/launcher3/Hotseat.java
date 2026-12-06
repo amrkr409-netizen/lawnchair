@@ -38,6 +38,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.InsetDrawable;
 import android.util.AttributeSet;
 import android.view.Gravity;
@@ -72,7 +73,7 @@ public class Hotseat extends CellLayout implements Insettable {
     // Ratio of empty space, qsb should take up to appear visually centered.
     public static final float QSB_CENTER_FACTOR = .325f;
     private static final int BUBBLE_BAR_ADJUSTMENT_ANIMATION_DURATION_MS = 250;
-    private static final float GLASS_SHADOW_MARGIN_DP = 14f;
+    private static final float GLASS_SHADOW_MARGIN_DP = 20f;
     private static final float GLASS_SHADOW_DROP_DP = 4f;
 
     @ViewDebug.ExportedProperty(category = "launcher")
@@ -379,7 +380,9 @@ public class Hotseat extends CellLayout implements Insettable {
     }
 
     /**
-     * Rebuilds the liquid glass bar so it hugs the icons currently pinned in the dock.
+     * Rebuilds the liquid glass bar so it hugs the icons currently pinned in the dock. A dock cell
+     * is taller and wider than the icon inside it, so the bar is sized from the icon plus the
+     * configured padding, not from the cell bounds.
      */
     private void updateLiquidGlassDock() {
         if (!mLiquidGlassDock) {
@@ -392,31 +395,41 @@ public class Hotseat extends CellLayout implements Insettable {
             invalidate();
             return;
         }
-        int left = Integer.MAX_VALUE;
-        int right = Integer.MIN_VALUE;
-        int top = Integer.MAX_VALUE;
-        int bottom = Integer.MIN_VALUE;
+        int firstCenterX = Integer.MAX_VALUE;
+        int lastCenterX = Integer.MIN_VALUE;
+        int cellTop = Integer.MAX_VALUE;
+        int cellBottom = Integer.MIN_VALUE;
+        int iconSize = 0;
+        int visible = 0;
         for (int i = 0; i < icons.getChildCount(); i++) {
             View child = icons.getChildAt(i);
             if (child.getVisibility() != View.VISIBLE) continue;
-            left = Math.min(left, child.getLeft());
-            right = Math.max(right, child.getRight());
-            top = Math.min(top, child.getTop());
-            bottom = Math.max(bottom, child.getBottom());
+            visible++;
+            int centerX = (child.getLeft() + child.getRight()) / 2;
+            firstCenterX = Math.min(firstCenterX, centerX);
+            lastCenterX = Math.max(lastCenterX, centerX);
+            cellTop = Math.min(cellTop, child.getTop());
+            cellBottom = Math.max(cellBottom, child.getBottom());
+            iconSize = Math.max(iconSize, iconSizeOf(child));
         }
-        if (right <= left || bottom <= top) {
+        if (visible == 0 || lastCenterX < firstCenterX || cellBottom <= cellTop) {
             mGlassDrawable = null;
             invalidate();
             return;
         }
+        if (iconSize <= 0) {
+            iconSize = mActivity.getDeviceProfile().iconSizePx;
+        }
         float density = getResources().getDisplayMetrics().density;
         int padH = Math.round(mGlassPadH * density);
         int padV = Math.round(mGlassPadV * density);
+        int centerY = icons.getTop() + (cellTop + cellBottom) / 2;
+        int half = iconSize / 2;
         Rect shape = new Rect(
-                icons.getLeft() + left - padH,
-                icons.getTop() + top - padV,
-                icons.getLeft() + right + padH,
-                icons.getTop() + bottom + padV);
+                icons.getLeft() + firstCenterX - half - padH,
+                centerY - half - padV,
+                icons.getLeft() + lastCenterX + half + padH,
+                centerY + half + padV);
         shape.left = Math.max(shape.left, 0);
         shape.top = Math.max(shape.top, 0);
         shape.right = Math.min(shape.right, getWidth());
@@ -439,9 +452,23 @@ public class Hotseat extends CellLayout implements Insettable {
     }
 
     /**
-     * Paints the bar out of layers so it reads as glass over any wallpaper: a soft outer shadow,
-     * the blurred wallpaper behind it (or a frost when there is nothing worth blurring), a white
-     * base, a top sheen, an inner bottom shadow, and a rim that is brighter along the top edge.
+     * The size of the icon a dock cell holds, or 0 when the cell is not an icon we can measure.
+     */
+    private static int iconSizeOf(View child) {
+        if (child instanceof BubbleTextView) {
+            Drawable icon = ((BubbleTextView) child).getIcon();
+            if (icon != null && icon.getIntrinsicWidth() > 0) {
+                return icon.getIntrinsicWidth();
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Paints the bar out of layers so it reads as glass over any wallpaper. On a dark wallpaper
+     * there is nothing behind the bar worth showing, so the light is built into the glass itself:
+     * a cool white body, a diagonal specular streak, a lit inner bevel on the top and upper sides
+     * with a dark one along the bottom, a top sheen, and a soft shadow that lifts it off the page.
      */
     private Drawable buildLiquidGlassDrawable(Rect shapeRect) {
         Context context = getContext();
@@ -458,15 +485,18 @@ public class Hotseat extends CellLayout implements Insettable {
         RectF shape = new RectF(margin, margin, margin + width, margin + height);
         Path rounded = glassPath(shape, radius, mGlassSquircle);
 
+        // Soft shadow all round, nudged down a little so the bar sits above the wallpaper.
         Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
         shadow.setColor(Color.BLACK);
-        shadow.setShadowLayer(10f * density, 0f, drop, Color.argb(115, 0, 0, 0));
+        shadow.setShadowLayer(16f * density, 0f, 3f * density, Color.argb(150, 0, 0, 0));
         canvas.drawPath(rounded, shadow);
         // Punch the middle back out: only the soft shadow ring should stay under the glass,
         // otherwise the opaque fill darkens every translucent layer above it.
         Paint clear = new Paint(Paint.ANTI_ALIAS_FLAG);
         clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
         canvas.drawPath(rounded, clear);
+
+        int weight = Math.max(0, Math.min(100, mGlassWeight));
 
         canvas.save();
         canvas.clipPath(rounded);
@@ -478,39 +508,70 @@ public class Hotseat extends CellLayout implements Insettable {
         } else {
             Paint frost = new Paint();
             frost.setShader(new LinearGradient(0, shape.top, 0, shape.bottom,
-                    Color.argb(30, 255, 255, 255), Color.argb(10, 255, 255, 255),
+                    Color.argb(34, 226, 236, 255), Color.argb(12, 226, 236, 255),
                     Shader.TileMode.CLAMP));
             canvas.drawRect(shape, frost);
         }
 
-        int weight = Math.max(0, Math.min(100, mGlassWeight));
-        int baseAlpha = weight * 72 / 100;
-        int sheenAlpha = weight * 112 / 100;
-
+        // Body: a cool white rather than a neutral grey, so it never goes flat and dead.
         Paint base = new Paint();
-        base.setColor(Color.argb(baseAlpha, 255, 255, 255));
+        base.setColor(Color.argb(weight * 72 / 100, 233, 241, 255));
         canvas.drawRect(shape, base);
 
+        // Top sheen: a wash that falls away by just under half the height.
         Paint sheen = new Paint();
         sheen.setShader(new LinearGradient(0, shape.top, 0, shape.top + height * 0.45f,
-                Color.argb(sheenAlpha, 255, 255, 255), Color.argb(0, 255, 255, 255),
+                Color.argb(weight * 112 / 100, 255, 255, 255), Color.argb(0, 255, 255, 255),
                 Shader.TileMode.CLAMP));
         canvas.drawRect(shape, sheen);
 
+        // Specular streak: a reflection entering at the top-left corner and gone before it
+        // reaches the far corner, which is what makes the surface read as a lens.
+        Paint streak = new Paint();
+        streak.setShader(new LinearGradient(shape.left, shape.top, shape.right, shape.bottom,
+                new int[]{
+                        Color.argb(Math.min(255, 110 + weight), 255, 255, 255),
+                        Color.argb(Math.min(255, 80 + weight * 3 / 4), 255, 255, 255),
+                        Color.argb(0, 255, 255, 255),
+                        Color.argb(Math.min(255, 22 + weight / 2), 255, 255, 255)},
+                new float[]{0f, 0.18f, 0.62f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRect(shape, streak);
+
+        // Inner shadow along the bottom, so the surface has depth under the icons.
         Paint innerBottom = new Paint();
-        innerBottom.setShader(new LinearGradient(0, shape.bottom - height * 0.2f, 0, shape.bottom,
-                Color.argb(0, 0, 0, 0), Color.argb(46, 0, 0, 0), Shader.TileMode.CLAMP));
+        innerBottom.setShader(new LinearGradient(0, shape.bottom - height * 0.28f, 0, shape.bottom,
+                Color.argb(0, 0, 0, 0), Color.argb(64, 0, 0, 0), Shader.TileMode.CLAMP));
         canvas.drawRect(shape, innerBottom);
         canvas.restore();
 
+        // Inner bevel: lit edge just inside the top and upper sides, dark edge inside the bottom,
+        // so the bar reads as a raised surface with thickness.
+        float bevel = 1.5f * density;
+        RectF inner = new RectF(shape);
+        inner.inset(bevel / 2f, bevel / 2f);
+        Path bevelPath = glassPath(inner, Math.max(0f, radius - bevel / 2f), mGlassSquircle);
+        Paint bevelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bevelPaint.setStyle(Paint.Style.STROKE);
+        bevelPaint.setStrokeWidth(bevel);
+        bevelPaint.setShader(new LinearGradient(0, shape.top, 0, shape.bottom,
+                new int[]{
+                        Color.argb(195, 255, 255, 255),
+                        Color.argb(75, 255, 255, 255),
+                        Color.argb(0, 0, 0, 0),
+                        Color.argb(45, 0, 0, 0),
+                        Color.argb(135, 0, 0, 0)},
+                new float[]{0f, 0.22f, 0.5f, 0.72f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawPath(bevelPath, bevelPaint);
+
+        // Outer rim, brightest along the top edge.
         Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
         rim.setStyle(Paint.Style.STROKE);
-        rim.setStrokeWidth(1.5f * density);
+        rim.setStrokeWidth(1.2f * density);
         rim.setShader(new LinearGradient(0, shape.top, 0, shape.bottom,
                 new int[]{
-                        Color.argb(230, 255, 255, 255),
-                        Color.argb(140, 255, 255, 255),
-                        Color.argb(64, 255, 255, 255)},
+                        Color.argb(235, 255, 255, 255),
+                        Color.argb(150, 255, 255, 255),
+                        Color.argb(70, 255, 255, 255)},
                 new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
         canvas.drawPath(rounded, rim);
 

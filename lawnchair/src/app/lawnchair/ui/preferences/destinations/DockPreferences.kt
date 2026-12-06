@@ -89,14 +89,14 @@ fun DockPreferences(modifier: Modifier = Modifier) {
                             label = stringResource(id = R.string.liquid_glass_height),
                             adapter = prefs.liquidGlassHeight.getAdapter(),
                             step = 1,
-                            valueRange = 0..30,
+                            valueRange = -10..30,
                             showUnit = "dp",
                         )
                         SliderPreference(
                             label = stringResource(id = R.string.liquid_glass_sides),
                             adapter = prefs.liquidGlassSides.getAdapter(),
                             step = 1,
-                            valueRange = 0..40,
+                            valueRange = -12..40,
                             showUnit = "dp",
                         )
                         SliderPreference(
