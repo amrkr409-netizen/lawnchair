@@ -32,6 +32,8 @@ import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -70,6 +72,8 @@ public class Hotseat extends CellLayout implements Insettable {
     // Ratio of empty space, qsb should take up to appear visually centered.
     public static final float QSB_CENTER_FACTOR = .325f;
     private static final int BUBBLE_BAR_ADJUSTMENT_ANIMATION_DURATION_MS = 250;
+    private static final float GLASS_SHADOW_MARGIN_DP = 14f;
+    private static final float GLASS_SHADOW_DROP_DP = 4f;
 
     @ViewDebug.ExportedProperty(category = "launcher")
     private boolean mHasVerticalHotseat;
@@ -84,6 +88,7 @@ public class Hotseat extends CellLayout implements Insettable {
     // Liquid glass dock: an optional rounded, translucent bar drawn behind the dock icons.
     private boolean mLiquidGlassDock;
     private Drawable mGlassDrawable;
+    private final Rect mGlassShape = new Rect();
     private final Rect mGlassBounds = new Rect();
 
     public Hotseat(Context context) {
@@ -395,93 +400,160 @@ public class Hotseat extends CellLayout implements Insettable {
             return;
         }
         float density = getResources().getDisplayMetrics().density;
-        int padH = Math.round(12 * density);
+        int padH = Math.round(14 * density);
         int padV = Math.round(10 * density);
-        Rect bar = new Rect(
+        Rect shape = new Rect(
                 icons.getLeft() + left - padH,
                 icons.getTop() + top - padV,
                 icons.getLeft() + right + padH,
                 icons.getTop() + bottom + padV);
-        bar.left = Math.max(bar.left, 0);
-        bar.top = Math.max(bar.top, 0);
-        bar.right = Math.min(bar.right, getWidth());
-        bar.bottom = Math.min(bar.bottom, getHeight());
-        if (bar.width() <= 0 || bar.height() <= 0) {
+        shape.left = Math.max(shape.left, 0);
+        shape.top = Math.max(shape.top, 0);
+        shape.right = Math.min(shape.right, getWidth());
+        shape.bottom = Math.min(shape.bottom, getHeight());
+        if (shape.width() <= 0 || shape.height() <= 0) {
             mGlassDrawable = null;
             invalidate();
             return;
         }
-        if (mGlassDrawable != null && bar.equals(mGlassBounds)) {
+        if (mGlassDrawable != null && shape.equals(mGlassShape)) {
             return;
         }
-        mGlassBounds.set(bar);
-        mGlassDrawable = buildLiquidGlassDrawable(bar);
+        mGlassShape.set(shape);
+        int margin = Math.round(GLASS_SHADOW_MARGIN_DP * density);
+        int drop = Math.round(GLASS_SHADOW_DROP_DP * density);
+        mGlassBounds.set(shape.left - margin, shape.top - margin,
+                shape.right + margin, shape.bottom + margin + drop);
+        mGlassDrawable = buildLiquidGlassDrawable(shape);
         invalidate();
     }
 
     /**
-     * Paints the glass: the blurred wallpaper behind the bar, a dark smoked tint, a soft top
-     * highlight and a lighter rim, all clipped to a rounded rectangle.
+     * Paints the bar out of layers so it reads as glass over any wallpaper: a soft outer shadow,
+     * the blurred wallpaper behind it (or a frost when there is nothing worth blurring), a white
+     * base, a top sheen, an inner bottom shadow, and a rim that is brighter along the top edge.
      */
-    private Drawable buildLiquidGlassDrawable(Rect bar) {
+    private Drawable buildLiquidGlassDrawable(Rect shapeRect) {
         Context context = getContext();
-        int width = bar.width();
-        int height = bar.height();
         float density = getResources().getDisplayMetrics().density;
-        float radius = 24f * density;
+        int width = shapeRect.width();
+        int height = shapeRect.height();
+        float radius = 30f * density;
+        int margin = Math.round(GLASS_SHADOW_MARGIN_DP * density);
+        int drop = Math.round(GLASS_SHADOW_DROP_DP * density);
 
-        Bitmap glass = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Bitmap glass = Bitmap.createBitmap(width + margin * 2, height + margin * 2 + drop,
+                Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(glass);
-        RectF shape = new RectF(0, 0, width, height);
+        RectF shape = new RectF(margin, margin, margin + width, margin + height);
         Path rounded = new Path();
         rounded.addRoundRect(shape, radius, radius, Path.Direction.CW);
 
-        Bitmap behind = null;
-        try {
-            Drawable wallpaper = WallpaperManager.getInstance(context).getDrawable();
-            View root = getRootView();
-            if (wallpaper != null && root != null && root.getWidth() > 0 && root.getHeight() > 0) {
-                Bitmap raw = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                Canvas rawCanvas = new Canvas(raw);
-                int[] location = new int[2];
-                getLocationInWindow(location);
-                wallpaper.setBounds(0, 0, root.getWidth(), root.getHeight());
-                rawCanvas.translate(-(location[0] + bar.left), -(location[1] + bar.top));
-                wallpaper.draw(rawCanvas);
-                behind = HokoBlur.with(context)
-                        .forceCopy(true)
-                        .sampleFactor(2f)
-                        .radius(22)
-                        .blur(raw);
-            }
-        } catch (Exception ignored) {
-            behind = null;
-        }
+        Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        shadow.setColor(Color.BLACK);
+        shadow.setShadowLayer(10f * density, 0f, drop, Color.argb(115, 0, 0, 0));
+        canvas.drawPath(rounded, shadow);
+        // Punch the middle back out: only the soft shadow ring should stay under the glass,
+        // otherwise the opaque fill darkens every translucent layer above it.
+        Paint clear = new Paint(Paint.ANTI_ALIAS_FLAG);
+        clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+        canvas.drawPath(rounded, clear);
 
         canvas.save();
         canvas.clipPath(rounded);
+
+        Bitmap behind = blurredWallpaperCrop(context, shapeRect, width, height);
         if (behind != null) {
-            canvas.drawBitmap(behind, 0, 0, null);
+            canvas.drawBitmap(behind, margin, margin, null);
+            behind.recycle();
         } else {
-            canvas.drawColor(Color.rgb(0x23, 0x23, 0x2A));
+            Paint frost = new Paint();
+            frost.setShader(new LinearGradient(0, shape.top, 0, shape.bottom,
+                    Color.argb(30, 255, 255, 255), Color.argb(10, 255, 255, 255),
+                    Shader.TileMode.CLAMP));
+            canvas.drawRect(shape, frost);
         }
-        Paint tint = new Paint();
-        tint.setColor(Color.argb(140, 12, 12, 16));
-        canvas.drawRect(shape, tint);
-        Paint highlight = new Paint();
-        highlight.setShader(new LinearGradient(0, 0, 0, height * 0.55f,
-                Color.argb(46, 255, 255, 255), Color.argb(0, 255, 255, 255),
+
+        Paint base = new Paint();
+        base.setColor(Color.argb(36, 255, 255, 255));
+        canvas.drawRect(shape, base);
+
+        Paint sheen = new Paint();
+        sheen.setShader(new LinearGradient(0, shape.top, 0, shape.top + height * 0.45f,
+                Color.argb(56, 255, 255, 255), Color.argb(0, 255, 255, 255),
                 Shader.TileMode.CLAMP));
-        canvas.drawRect(shape, highlight);
+        canvas.drawRect(shape, sheen);
+
+        Paint innerBottom = new Paint();
+        innerBottom.setShader(new LinearGradient(0, shape.bottom - height * 0.2f, 0, shape.bottom,
+                Color.argb(0, 0, 0, 0), Color.argb(46, 0, 0, 0), Shader.TileMode.CLAMP));
+        canvas.drawRect(shape, innerBottom);
         canvas.restore();
 
         Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
         rim.setStyle(Paint.Style.STROKE);
-        rim.setStrokeWidth(Math.max(1f, density));
-        rim.setColor(Color.argb(56, 255, 255, 255));
+        rim.setStrokeWidth(1.5f * density);
+        rim.setShader(new LinearGradient(0, shape.top, 0, shape.bottom,
+                new int[]{
+                        Color.argb(230, 255, 255, 255),
+                        Color.argb(140, 255, 255, 255),
+                        Color.argb(64, 255, 255, 255)},
+                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
         canvas.drawPath(rounded, rim);
 
         return new BitmapDrawable(getResources(), glass);
+    }
+
+    /**
+     * The wallpaper directly behind the bar, blurred by downscaling and scaling back up. Returns
+     * null when there is nothing usable to show, so the caller falls back to a plain frost.
+     */
+    private Bitmap blurredWallpaperCrop(Context context, Rect shapeRect, int width, int height) {
+        try {
+            Drawable wallpaper = WallpaperManager.getInstance(context).getDrawable();
+            View root = getRootView();
+            if (wallpaper == null || root == null || root.getWidth() <= 0
+                    || root.getHeight() <= 0) {
+                return null;
+            }
+            Bitmap raw = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            Canvas rawCanvas = new Canvas(raw);
+            int[] location = new int[2];
+            getLocationInWindow(location);
+            wallpaper.setBounds(0, 0, root.getWidth(), root.getHeight());
+            rawCanvas.translate(-(location[0] + shapeRect.left), -(location[1] + shapeRect.top));
+            wallpaper.draw(rawCanvas);
+
+            Bitmap small = Bitmap.createScaledBitmap(raw, Math.max(1, width / 12),
+                    Math.max(1, height / 12), true);
+            Bitmap blurred = Bitmap.createScaledBitmap(small, width, height, true);
+            raw.recycle();
+            small.recycle();
+            if (blurred == null) return null;
+            if (averageLuma(blurred) < 12) {
+                blurred.recycle();
+                return null;
+            }
+            return blurred;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static int averageLuma(Bitmap bitmap) {
+        int sampleWidth = Math.max(1, bitmap.getWidth() / 8);
+        int sampleHeight = Math.max(1, bitmap.getHeight() / 8);
+        Bitmap sample = Bitmap.createScaledBitmap(bitmap, sampleWidth, sampleHeight, true);
+        if (sample == null) return 0;
+        long total = 0;
+        for (int y = 0; y < sampleHeight; y++) {
+            for (int x = 0; x < sampleWidth; x++) {
+                int color = sample.getPixel(x, y);
+                total += (Color.red(color) * 3 + Color.green(color) * 4 + Color.blue(color)) / 8;
+            }
+        }
+        sample.recycle();
+        return (int) (total / (sampleWidth * sampleHeight));
     }
 
     @Override
