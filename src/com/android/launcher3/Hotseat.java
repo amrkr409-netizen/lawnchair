@@ -24,11 +24,17 @@ import static com.android.launcher3.util.MultiTranslateDelegate.INDEX_BUBBLE_ADJ
 import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
+import android.app.WallpaperManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.util.AttributeSet;
@@ -75,6 +81,11 @@ public class Hotseat extends CellLayout implements Insettable {
     PreferenceManager2 preferenceManager2;
     PreferenceManager preferenceManager;
 
+    // Liquid glass dock: an optional rounded, translucent bar drawn behind the dock icons.
+    private boolean mLiquidGlassDock;
+    private Drawable mGlassDrawable;
+    private final Rect mGlassBounds = new Rect();
+
     public Hotseat(Context context) {
         this(context, null);
     }
@@ -110,6 +121,14 @@ public class Hotseat extends CellLayout implements Insettable {
     }
 
     private void setUpBackground() {
+        mLiquidGlassDock = preferenceManager.getLiquidGlassDock().get();
+        if (mLiquidGlassDock) {
+            // The glass bar is drawn in dispatchDraw so it can follow the dock icons.
+            setBackground(null);
+            mGlassDrawable = null;
+            invalidate();
+            return;
+        }
         if(!preferenceManager.getHotseatBG().get()) return;
         
         var bgColor = PreferenceExtensionsKt.firstBlocking(preferenceManager2.getHotseatBackgroundColor());
@@ -340,6 +359,138 @@ public class Hotseat extends CellLayout implements Insettable {
         int bottom = b - t - dp.getQsbOffsetY();
         int top = bottom - dp.hotseatQsbHeight;
         mQsb.layout(left, top, right, bottom);
+
+        updateLiquidGlassDock();
+    }
+
+    /**
+     * Rebuilds the liquid glass bar so it hugs the icons currently pinned in the dock.
+     */
+    private void updateLiquidGlassDock() {
+        if (!mLiquidGlassDock) {
+            mGlassDrawable = null;
+            return;
+        }
+        ShortcutAndWidgetContainer icons = getShortcutsAndWidgets();
+        if (icons == null || icons.getChildCount() == 0) {
+            mGlassDrawable = null;
+            invalidate();
+            return;
+        }
+        int left = Integer.MAX_VALUE;
+        int right = Integer.MIN_VALUE;
+        int top = Integer.MAX_VALUE;
+        int bottom = Integer.MIN_VALUE;
+        for (int i = 0; i < icons.getChildCount(); i++) {
+            View child = icons.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            left = Math.min(left, child.getLeft());
+            right = Math.max(right, child.getRight());
+            top = Math.min(top, child.getTop());
+            bottom = Math.max(bottom, child.getBottom());
+        }
+        if (right <= left || bottom <= top) {
+            mGlassDrawable = null;
+            invalidate();
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        int padH = Math.round(12 * density);
+        int padV = Math.round(10 * density);
+        Rect bar = new Rect(
+                icons.getLeft() + left - padH,
+                icons.getTop() + top - padV,
+                icons.getLeft() + right + padH,
+                icons.getTop() + bottom + padV);
+        bar.left = Math.max(bar.left, 0);
+        bar.top = Math.max(bar.top, 0);
+        bar.right = Math.min(bar.right, getWidth());
+        bar.bottom = Math.min(bar.bottom, getHeight());
+        if (bar.width() <= 0 || bar.height() <= 0) {
+            mGlassDrawable = null;
+            invalidate();
+            return;
+        }
+        if (mGlassDrawable != null && bar.equals(mGlassBounds)) {
+            return;
+        }
+        mGlassBounds.set(bar);
+        mGlassDrawable = buildLiquidGlassDrawable(bar);
+        invalidate();
+    }
+
+    /**
+     * Paints the glass: the blurred wallpaper behind the bar, a dark smoked tint, a soft top
+     * highlight and a lighter rim, all clipped to a rounded rectangle.
+     */
+    private Drawable buildLiquidGlassDrawable(Rect bar) {
+        Context context = getContext();
+        int width = bar.width();
+        int height = bar.height();
+        float density = getResources().getDisplayMetrics().density;
+        float radius = 24f * density;
+
+        Bitmap glass = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(glass);
+        RectF shape = new RectF(0, 0, width, height);
+        Path rounded = new Path();
+        rounded.addRoundRect(shape, radius, radius, Path.Direction.CW);
+
+        Bitmap behind = null;
+        try {
+            Drawable wallpaper = WallpaperManager.getInstance(context).getDrawable();
+            View root = getRootView();
+            if (wallpaper != null && root != null && root.getWidth() > 0 && root.getHeight() > 0) {
+                Bitmap raw = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                Canvas rawCanvas = new Canvas(raw);
+                int[] location = new int[2];
+                getLocationInWindow(location);
+                wallpaper.setBounds(0, 0, root.getWidth(), root.getHeight());
+                rawCanvas.translate(-(location[0] + bar.left), -(location[1] + bar.top));
+                wallpaper.draw(rawCanvas);
+                behind = HokoBlur.with(context)
+                        .forceCopy(true)
+                        .sampleFactor(2f)
+                        .radius(22)
+                        .blur(raw);
+            }
+        } catch (Exception ignored) {
+            behind = null;
+        }
+
+        canvas.save();
+        canvas.clipPath(rounded);
+        if (behind != null) {
+            canvas.drawBitmap(behind, 0, 0, null);
+        } else {
+            canvas.drawColor(Color.rgb(0x23, 0x23, 0x2A));
+        }
+        Paint tint = new Paint();
+        tint.setColor(Color.argb(140, 12, 12, 16));
+        canvas.drawRect(shape, tint);
+        Paint highlight = new Paint();
+        highlight.setShader(new LinearGradient(0, 0, 0, height * 0.55f,
+                Color.argb(46, 255, 255, 255), Color.argb(0, 255, 255, 255),
+                Shader.TileMode.CLAMP));
+        canvas.drawRect(shape, highlight);
+        canvas.restore();
+
+        Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        rim.setStyle(Paint.Style.STROKE);
+        rim.setStrokeWidth(Math.max(1f, density));
+        rim.setColor(Color.argb(56, 255, 255, 255));
+        canvas.drawPath(rounded, rim);
+
+        return new BitmapDrawable(getResources(), glass);
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        if (mLiquidGlassDock && mGlassDrawable != null) {
+            mGlassDrawable.setBounds(mGlassBounds);
+            mGlassDrawable.draw(canvas);
+        }
+        super.dispatchDraw(canvas);
     }
 
     /**

@@ -116,6 +116,8 @@ class PreferenceManager private constructor(private val context: Context) :
 
     val hotseatBGAlpha = IntPref("pref_hotseatBGTransparency", 100, recreate)
 
+    val liquidGlassDock = BoolPref("pref_liquid_glass_dock", false, recreate)
+
     val enableWallpaperBlur = BoolPref("pref_enableWallpaperBlur", false, recreate)
     val wallpaperBlur = IntPref("pref_wallpaperBlur", 25, recreate)
     val wallpaperBlurFactorThreshold = FloatPref("pref_wallpaperBlurFactor", 3.0F, recreate)

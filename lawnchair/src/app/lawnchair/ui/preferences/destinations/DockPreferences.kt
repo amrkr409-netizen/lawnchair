@@ -71,6 +71,10 @@ fun DockPreferences(modifier: Modifier = Modifier) {
                     adapter = hotseatBgAdapter,
                     label = stringResource(id = R.string.hotseat_background),
                 )
+                SwitchPreference(
+                    adapter = prefs.liquidGlassDock.getAdapter(),
+                    label = stringResource(id = R.string.liquid_glass_dock),
+                )
                 ExpandAndShrink(visible = hotseatBgAdapter.state.value) {
                     HotseatBackgroundSettings(prefs, prefs2)
                 }
