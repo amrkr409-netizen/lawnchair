@@ -71,10 +71,47 @@ fun DockPreferences(modifier: Modifier = Modifier) {
                     adapter = hotseatBgAdapter,
                     label = stringResource(id = R.string.hotseat_background),
                 )
+                val liquidGlassAdapter = prefs.liquidGlassDock.getAdapter()
                 SwitchPreference(
-                    adapter = prefs.liquidGlassDock.getAdapter(),
+                    adapter = liquidGlassAdapter,
                     label = stringResource(id = R.string.liquid_glass_dock),
                 )
+                ExpandAndShrink(visible = liquidGlassAdapter.state.value) {
+                    DividerColumn {
+                        SliderPreference(
+                            label = stringResource(id = R.string.liquid_glass_weight),
+                            adapter = prefs.liquidGlassWeight.getAdapter(),
+                            step = 5,
+                            valueRange = 0..100,
+                            showUnit = "%",
+                        )
+                        SliderPreference(
+                            label = stringResource(id = R.string.liquid_glass_height),
+                            adapter = prefs.liquidGlassHeight.getAdapter(),
+                            step = 1,
+                            valueRange = 0..30,
+                            showUnit = "dp",
+                        )
+                        SliderPreference(
+                            label = stringResource(id = R.string.liquid_glass_sides),
+                            adapter = prefs.liquidGlassSides.getAdapter(),
+                            step = 1,
+                            valueRange = 0..40,
+                            showUnit = "dp",
+                        )
+                        SliderPreference(
+                            label = stringResource(id = R.string.liquid_glass_radius),
+                            adapter = prefs.liquidGlassRadius.getAdapter(),
+                            step = 1,
+                            valueRange = 0..48,
+                            showUnit = "dp",
+                        )
+                        SwitchPreference(
+                            adapter = prefs.liquidGlassSquircle.getAdapter(),
+                            label = stringResource(id = R.string.liquid_glass_squircle),
+                        )
+                    }
+                }
                 ExpandAndShrink(visible = hotseatBgAdapter.state.value) {
                     HotseatBackgroundSettings(prefs, prefs2)
                 }

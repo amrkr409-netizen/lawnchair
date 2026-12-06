@@ -922,4 +922,9 @@
     <!-- Message shown when all home screen views are removed -->
     <string name="home_screen_all_views_removed_msg">Home screen cleared</string>
     <string name="liquid_glass_dock">Liquid glass dock</string>
+    <string name="liquid_glass_weight">Glass weight</string>
+    <string name="liquid_glass_height">Height</string>
+    <string name="liquid_glass_sides">Sides</string>
+    <string name="liquid_glass_radius">Corner radius</string>
+    <string name="liquid_glass_squircle">Squircle corners</string>
 </resources>

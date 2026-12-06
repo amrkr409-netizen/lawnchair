@@ -118,6 +118,12 @@ class PreferenceManager private constructor(private val context: Context) :
 
     val liquidGlassDock = BoolPref("pref_liquid_glass_dock", false, recreate)
 
+    val liquidGlassWeight = IntPref("pref_liquid_glass_weight", 50, recreate)
+    val liquidGlassHeight = IntPref("pref_liquid_glass_height", 10, recreate)
+    val liquidGlassSides = IntPref("pref_liquid_glass_sides", 14, recreate)
+    val liquidGlassRadius = IntPref("pref_liquid_glass_radius", 30, recreate)
+    val liquidGlassSquircle = BoolPref("pref_liquid_glass_squircle", false, recreate)
+
     val enableWallpaperBlur = BoolPref("pref_enableWallpaperBlur", false, recreate)
     val wallpaperBlur = IntPref("pref_wallpaperBlur", 25, recreate)
     val wallpaperBlurFactorThreshold = FloatPref("pref_wallpaperBlurFactor", 3.0F, recreate)

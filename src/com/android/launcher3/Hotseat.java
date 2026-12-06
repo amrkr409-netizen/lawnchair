@@ -87,6 +87,11 @@ public class Hotseat extends CellLayout implements Insettable {
 
     // Liquid glass dock: an optional rounded, translucent bar drawn behind the dock icons.
     private boolean mLiquidGlassDock;
+    private int mGlassWeight = 50;
+    private int mGlassPadH = 14;
+    private int mGlassPadV = 10;
+    private int mGlassRadiusDp = 30;
+    private boolean mGlassSquircle;
     private Drawable mGlassDrawable;
     private final Rect mGlassShape = new Rect();
     private final Rect mGlassBounds = new Rect();
@@ -128,6 +133,11 @@ public class Hotseat extends CellLayout implements Insettable {
     private void setUpBackground() {
         mLiquidGlassDock = preferenceManager.getLiquidGlassDock().get();
         if (mLiquidGlassDock) {
+            mGlassWeight = preferenceManager.getLiquidGlassWeight().get();
+            mGlassPadH = preferenceManager.getLiquidGlassSides().get();
+            mGlassPadV = preferenceManager.getLiquidGlassHeight().get();
+            mGlassRadiusDp = preferenceManager.getLiquidGlassRadius().get();
+            mGlassSquircle = preferenceManager.getLiquidGlassSquircle().get();
             // The glass bar is drawn in dispatchDraw so it can follow the dock icons.
             setBackground(null);
             mGlassDrawable = null;
@@ -400,8 +410,8 @@ public class Hotseat extends CellLayout implements Insettable {
             return;
         }
         float density = getResources().getDisplayMetrics().density;
-        int padH = Math.round(14 * density);
-        int padV = Math.round(10 * density);
+        int padH = Math.round(mGlassPadH * density);
+        int padV = Math.round(mGlassPadV * density);
         Rect shape = new Rect(
                 icons.getLeft() + left - padH,
                 icons.getTop() + top - padV,
@@ -438,7 +448,7 @@ public class Hotseat extends CellLayout implements Insettable {
         float density = getResources().getDisplayMetrics().density;
         int width = shapeRect.width();
         int height = shapeRect.height();
-        float radius = 30f * density;
+        float radius = mGlassRadiusDp * density;
         int margin = Math.round(GLASS_SHADOW_MARGIN_DP * density);
         int drop = Math.round(GLASS_SHADOW_DROP_DP * density);
 
@@ -446,8 +456,7 @@ public class Hotseat extends CellLayout implements Insettable {
                 Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(glass);
         RectF shape = new RectF(margin, margin, margin + width, margin + height);
-        Path rounded = new Path();
-        rounded.addRoundRect(shape, radius, radius, Path.Direction.CW);
+        Path rounded = glassPath(shape, radius, mGlassSquircle);
 
         Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
         shadow.setColor(Color.BLACK);
@@ -474,13 +483,17 @@ public class Hotseat extends CellLayout implements Insettable {
             canvas.drawRect(shape, frost);
         }
 
+        int weight = Math.max(0, Math.min(100, mGlassWeight));
+        int baseAlpha = weight * 72 / 100;
+        int sheenAlpha = weight * 112 / 100;
+
         Paint base = new Paint();
-        base.setColor(Color.argb(36, 255, 255, 255));
+        base.setColor(Color.argb(baseAlpha, 255, 255, 255));
         canvas.drawRect(shape, base);
 
         Paint sheen = new Paint();
         sheen.setShader(new LinearGradient(0, shape.top, 0, shape.top + height * 0.45f,
-                Color.argb(56, 255, 255, 255), Color.argb(0, 255, 255, 255),
+                Color.argb(sheenAlpha, 255, 255, 255), Color.argb(0, 255, 255, 255),
                 Shader.TileMode.CLAMP));
         canvas.drawRect(shape, sheen);
 
@@ -502,6 +515,36 @@ public class Hotseat extends CellLayout implements Insettable {
         canvas.drawPath(rounded, rim);
 
         return new BitmapDrawable(getResources(), glass);
+    }
+
+    /**
+     * The outline of the bar. Rounded corners are quarter-circle cubics; the squircle variant
+     * flattens the shoulder of each corner, which is what makes it read as a squircle.
+     */
+    private static Path glassPath(RectF rect, float radius, boolean squircle) {
+        float maxRadius = Math.min(rect.width(), rect.height()) / 2f;
+        float rad = Math.max(0f, Math.min(radius, maxRadius));
+        Path path = new Path();
+        if (rad <= 0f) {
+            path.addRect(rect, Path.Direction.CW);
+            return path;
+        }
+        float k = (squircle ? 0.78f : 0.5523f) * rad;
+        path.moveTo(rect.left + rad, rect.top);
+        path.lineTo(rect.right - rad, rect.top);
+        path.cubicTo(rect.right - rad + k, rect.top, rect.right, rect.top + rad - k,
+                rect.right, rect.top + rad);
+        path.lineTo(rect.right, rect.bottom - rad);
+        path.cubicTo(rect.right, rect.bottom - rad + k, rect.right - rad + k, rect.bottom,
+                rect.right - rad, rect.bottom);
+        path.lineTo(rect.left + rad, rect.bottom);
+        path.cubicTo(rect.left + rad - k, rect.bottom, rect.left, rect.bottom - rad + k,
+                rect.left, rect.bottom - rad);
+        path.lineTo(rect.left, rect.top + rad);
+        path.cubicTo(rect.left, rect.top + rad - k, rect.left + rad - k, rect.top,
+                rect.left + rad, rect.top);
+        path.close();
+        return path;
     }
 
     /**
